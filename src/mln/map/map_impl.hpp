@@ -59,6 +59,7 @@ public:
     // RendererObserver
     void onInvalidate() final;
     void onResourceError(std::exception_ptr) final;
+    std::exception_ptr lastReportedLoadError;
     void onWillStartRenderingFrame() final;
     void onDidFinishRenderingFrame(RenderMode, bool, bool, std::shared_ptr<gfx::RenderingStats>) final;
     void onWillStartRenderingMap() final;
