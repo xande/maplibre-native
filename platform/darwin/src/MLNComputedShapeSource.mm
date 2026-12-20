@@ -91,14 +91,43 @@ mln::style::CustomGeometrySource::Options MBGLCustomGeometrySourceOptionsFromDic
 @property (nonatomic, assign) BOOL dataSourceImplementsFeaturesForTile;
 @property (nonatomic, assign) BOOL dataSourceImplementsFeaturesForBounds;
 @property (nonatomic, weak, nullable) id<MLNComputedShapeSourceDataSource> dataSource;
-@property (nonatomic, nullable) mln::style::CustomGeometrySource *rawSource;
+@property (nonatomic, weak, nullable) MLNComputedShapeSource *source;
 
 - (instancetype)initForSource:(MLNComputedShapeSource *)source
                          tile:(const mln::CanonicalTileID &)tileId;
 
 @end
 
-@implementation MLNComputedShapeSourceFetchOperation
+@implementation MLNComputedShapeSourceFetchOperation {
+  BOOL _executing;
+  BOOL _finished;
+}
+
+- (BOOL)isAsynchronous { return YES; }
+- (BOOL)isExecuting { @synchronized(self) { return _executing; } }
+- (BOOL)isFinished { @synchronized(self) { return _finished; } }
+
+- (void)start {
+  if (self.cancelled) {
+    [self finish];
+    return;
+  }
+  [self willChangeValueForKey:@"isExecuting"];
+  @synchronized(self) { _executing = YES; }
+  [self didChangeValueForKey:@"isExecuting"];
+  [self main];
+}
+
+- (void)finish {
+  [self willChangeValueForKey:@"isFinished"];
+  [self willChangeValueForKey:@"isExecuting"];
+  @synchronized(self) {
+    _executing = NO;
+    _finished = YES;
+  }
+  [self didChangeValueForKey:@"isExecuting"];
+  [self didChangeValueForKey:@"isFinished"];
+}
 
 - (instancetype)initForSource:(MLNComputedShapeSource *)source
                          tile:(const mln::CanonicalTileID &)tileID {
@@ -109,14 +138,13 @@ mln::style::CustomGeometrySource::Options MBGLCustomGeometrySourceOptionsFromDic
   _dataSourceImplementsFeaturesForTile = source.dataSourceImplementsFeaturesForTile;
   _dataSourceImplementsFeaturesForBounds = source.dataSourceImplementsFeaturesForBounds;
   _dataSource = source.dataSource;
-  mln::style::CustomGeometrySource *rawSource =
-      static_cast<mln::style::CustomGeometrySource *>(source.rawSource);
-  _rawSource = rawSource;
+  _source = source;
   return self;
 }
 
 - (void)main {
   if ([self isCancelled]) {
+    [self finish];
     return;
   }
 
@@ -150,18 +178,21 @@ mln::style::CustomGeometrySource::Options MBGLCustomGeometrySourceOptionsFromDic
     }
     const auto geojson = mln::GeoJSON{featureCollection};
 
-    // Note: potential race condition with `cancel`
-    if (![self isCancelled]) {
-      if (auto *rawSource = self.rawSource) {
-        rawSource->setTileData(mln::CanonicalTileID(self.z, self.x, self.y), geojson);
+    // Style replacement destroys native sources on the main thread. Resolve the source's
+    // weak native handle there, after the background request, rather than retaining a raw
+    // pointer across a style change. Keep this operation executing until delivery so tile
+    // invalidation and cancelAllOperations can still cancel a queued result.
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (![self isCancelled]) {
+        if (auto *rawSource = static_cast<mln::style::CustomGeometrySource *>(self.source.rawSource)) {
+          rawSource->setTileData(mln::CanonicalTileID(self.z, self.x, self.y), geojson);
+        }
       }
-    }
+      [self finish];
+    });
+  } else {
+    [self finish];
   }
-}
-
-- (void)cancel {
-  [super cancel];
-  self.rawSource = NULL;
 }
 
 @end
