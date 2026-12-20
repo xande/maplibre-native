@@ -147,6 +147,7 @@ void Map::Impl::onUpdate() {
 }
 
 void Map::Impl::onStyleLoading() {
+    lastReportedLoadError = nullptr;
     loading = true;
     rendererFullyLoaded = false;
     observer.onWillStartLoadingMap();
@@ -176,6 +177,7 @@ void Map::Impl::onStyleLoaded() {
 }
 
 void Map::Impl::onStyleError(std::exception_ptr error) {
+    lastReportedLoadError = error;
     MapLoadError type;
     std::string description;
 
@@ -233,6 +235,10 @@ void Map::Impl::onInvalidate() {
 }
 
 void Map::Impl::onResourceError(std::exception_ptr error) {
+    // Style failures also arrive here after onStyleError has reported the same exception.
+    if (mode == MapMode::Continuous && error != lastReportedLoadError) {
+        onStyleError(error);
+    }
     if (mode != MapMode::Continuous && stillImageRequest) {
         auto request = std::move(stillImageRequest);
         request->callback(error);

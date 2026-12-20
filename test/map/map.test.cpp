@@ -622,6 +622,34 @@ TEST(Map, SetStyleInvalidURL) {
     test.runLoop.run();
 }
 
+TEST(Map, ContinuousStyleFailureIsReportedOnce) {
+    MapTest<> test{1, MapMode::Continuous};
+    unsigned failures = 0;
+    test.observer.didFailLoadingMapCallback = [&] { ++failures; };
+    test.map.getStyle().loadJSON("invalid");
+    EXPECT_EQ(1u, failures);
+}
+
+TEST(Map, ContinuousSourceFailureReachesMapObserver) {
+    MapTest<> test{1, MapMode::Continuous};
+    bool failed = false;
+    test.fileSource->sourceResponse = [](const Resource&) {
+        Response response;
+        response.error = std::make_unique<Response::Error>(Response::Error::Reason::Other, "unreadable source");
+        return response;
+    };
+    test.observer.didFailLoadingMapCallback = [&] {
+        failed = true;
+        test.runLoop.stop();
+    };
+    util::Timer deadline;
+    deadline.start(Milliseconds(1000), Duration::zero(), [&] { test.runLoop.stop(); });
+    test.map.getStyle().loadJSON(util::read_file("test/fixtures/api/empty.json"));
+    test.map.getStyle().addSource(std::make_unique<VectorSource>("broken", "http://example.com/source.json"));
+    test.runLoop.run();
+    EXPECT_TRUE(failed);
+}
+
 TEST(Map, DoubleStyleLoad) {
     MapTest<> test;
 
